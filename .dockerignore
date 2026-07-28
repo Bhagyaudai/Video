@@ -1,0 +1,13 @@
+# Ignore local env and storage
+.env
+.env.local
+.storage
+.tmp
+.next
+node_modules
+coverage
+playwright-report
+test-results
+dist
+*.log
+.DS_Store
