@@ -1,0 +1,445 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum ProjectStatus {
+  DRAFT
+  ANALYZING
+  STORYBOARDING
+  GENERATING
+  MERGING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AssetType {
+  MUSIC
+  CHARACTER
+  LOGO
+  BACKGROUND
+  VIDEO_CLIP
+  FINAL_VIDEO
+  THUMBNAIL
+  OTHER
+}
+
+enum SceneStatus {
+  PENDING
+  QUEUED
+  GENERATING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum JobType {
+  MUSIC_ANALYSIS
+  STORY_GENERATION
+  SCENE_GENERATION
+  VIDEO_MERGE
+  IMAGE_GENERATION
+  WEBHOOK
+}
+
+enum JobStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  FAILED
+  CANCELLED
+  DELAYED
+}
+
+enum ProviderName {
+  VEO
+  RUNWAY
+  KLING
+  PIXVERSE
+  HAILUO
+  PIKA
+  LTX
+  WAN
+  MOCK
+}
+
+enum TransitionType {
+  NONE
+  FADE
+  CROSS_DISSOLVE
+  CUT
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+  JOB_UPDATE
+  CREDIT_LOW
+  PAYMENT
+}
+
+model User {
+  id            String         @id @default(cuid())
+  name          String
+  email         String         @unique
+  emailVerified Boolean        @default(false)
+  image         String?
+  role          Role           @default(USER)
+  credits       Int            @default(100)
+  stripeCustomerId String?     @unique
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  sessions      Session[]
+  accounts      Account[]
+  projects      Project[]
+  characters    Character[]
+  assets        Asset[]
+  jobs          Job[]
+  notifications Notification[]
+  creditLedger  CreditLedger[]
+  versions      ProjectVersion[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verifications")
+}
+
+model Project {
+  id              String        @id @default(cuid())
+  title           String
+  description     String?
+  status          ProjectStatus @default(DRAFT)
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  lyrics          String?       @db.Text
+  prompt          String?       @db.Text
+  story           String?       @db.Text
+  negativePrompt  String?       @db.Text
+  aspectRatio     String        @default("16:9")
+  resolution      String        @default("1920x1080")
+  fps             Int           @default(24)
+  provider        ProviderName  @default(MOCK)
+
+  musicAssetId    String?
+  logoAssetId     String?
+  finalVideoUrl   String?
+  thumbnailUrl    String?
+
+  musicAnalysis   Json?
+  storyPlan       Json?
+  emotionMap      Json?
+  cameraPlan      Json?
+  lightingPlan    Json?
+  editorState     Json?
+  undoStack       Json?
+  redoStack       Json?
+
+  progress        Int           @default(0)
+  errorMessage    String?
+  creditCost      Int           @default(0)
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  scenes          Scene[]
+  assets          Asset[]
+  characters      ProjectCharacter[]
+  jobs            Job[]
+  versions        ProjectVersion[]
+  chapters        Chapter[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("projects")
+}
+
+model Chapter {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  type        String
+  startTime   Float
+  endTime     Float
+  energy      Float    @default(0)
+  order       Int
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  scenes      Scene[]
+
+  @@index([projectId])
+  @@map("chapters")
+}
+
+model Scene {
+  id               String         @id @default(cuid())
+  projectId        String
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  chapterId        String?
+  chapter          Chapter?       @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+
+  order            Int
+  title            String
+  startTime        Float
+  endTime          Float
+  duration         Float
+
+  prompt           String         @db.Text
+  negativePrompt   String?        @db.Text
+  cameraPrompt     String?        @db.Text
+  lightingPrompt   String?        @db.Text
+  actionPrompt     String?        @db.Text
+  backgroundPrompt String?        @db.Text
+  transitionPrompt String?        @db.Text
+  emotion          String?
+  transition       TransitionType @default(CROSS_DISSOLVE)
+
+  status           SceneStatus    @default(PENDING)
+  provider         ProviderName?
+  providerJobId    String?
+  outputUrl        String?
+  thumbnailUrl     String?
+  retryCount       Int            @default(0)
+  errorMessage     String?
+
+  trimStart        Float          @default(0)
+  trimEnd          Float?
+  muted            Boolean        @default(false)
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([projectId])
+  @@index([status])
+  @@map("scenes")
+}
+
+model Character {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?  @db.Text
+  referenceUrls   String[]
+  faceDescription String?  @db.Text
+  clothing        String?
+  hijab           String?
+  hairstyle       String?
+  accessories     String?
+  colors          String?
+  proportions     String?
+  consistencyLock Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  projects        ProjectCharacter[]
+
+  @@index([userId])
+  @@map("characters")
+}
+
+model ProjectCharacter {
+  id          String    @id @default(cuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  role        String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([projectId, characterId])
+  @@map("project_characters")
+}
+
+model Asset {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId    String?
+  project      Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  type         AssetType
+  name         String
+  url          String
+  key          String
+  mimeType     String
+  size         Int
+  duration     Float?
+  width        Int?
+  height       Int?
+  metadata     Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([type])
+  @@map("assets")
+}
+
+model Job {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId    String?
+  project      Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  type         JobType
+  status       JobStatus  @default(PENDING)
+  provider     ProviderName?
+  providerJobId String?
+  progress     Int        @default(0)
+  payload      Json?
+  result       Json?
+  error        String?
+  attempts     Int        @default(0)
+  maxAttempts  Int        @default(3)
+  webhookUrl   String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([status])
+  @@index([type])
+  @@map("jobs")
+}
+
+model ProjectVersion {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label     String?
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@map("project_versions")
+}
+
+model CreditLedger {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount      Int
+  balance     Int
+  reason      String
+  referenceId String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@map("credit_ledger")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType @default(INFO)
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  data      Json?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, read])
+  @@map("notifications")
+}
+
+model ProviderConfig {
+  id        String       @id @default(cuid())
+  name      ProviderName @unique
+  enabled   Boolean      @default(true)
+  priority  Int          @default(0)
+  config    Json?
+  stats     Json?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@map("provider_configs")
+}
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     String
+  category  String
+  message   String   @db.Text
+  meta      Json?
+  userId    String?
+  createdAt DateTime @default(now())
+
+  @@index([level])
+  @@index([category])
+  @@index([createdAt])
+  @@map("system_logs")
+}
+
+model ApiRateLimit {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  count     Int      @default(0)
+  windowStart DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("api_rate_limits")
+}
